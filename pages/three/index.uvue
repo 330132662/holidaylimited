@@ -1,0 +1,94 @@
+<template>
+	<view class="holo-stage" id="holo-stage"></view>
+</template>
+
+<script setup lang="ts">
+	// 新首页：Three.js 3D 全息粒子圣诞树（H5 端运行）
+	// 渲染逻辑全部在 /static/three/holo-scene.js，这里只负责挂载 canvas 与生命周期
+	// #ifdef H5
+	let scene: any = null
+	let booting = false
+
+	function hostElement(): any {
+		if (typeof document === 'undefined') return null
+		let el = document.getElementById('holo-stage')
+		if (el == null) el = document.querySelector('.holo-stage')
+		if (el == null) el = document.querySelector('uni-view')
+		return el
+	}
+
+	async function boot(): Promise<void> {
+		if (booting || scene != null) return
+		booting = true
+		try {
+			const host = hostElement()
+			if (host == null) {
+				booting = false
+				return
+			}
+			const canvas = document.createElement('canvas')
+			canvas.style.cssText = 'display:block;width:100%;height:100%;background:#000;outline:none'
+			host.appendChild(canvas)
+
+			const mod: any = await import(/* @vite-ignore */ '/static/three/holo-scene.js')
+			if (mod == null || typeof mod.createHoloScene !== 'function') {
+				booting = false
+				return
+			}
+			scene = mod.createHoloScene({ canvas: canvas })
+			const dpr = Math.min((typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1, 2)
+			scene.resize(host.clientWidth || window.innerWidth, host.clientHeight || window.innerHeight, dpr)
+			scene.start()
+			if (typeof window !== 'undefined') {
+				window.addEventListener('resize', onResize)
+			}
+		} catch (e) {
+			console.error('[holo] 初始化失败', e)
+		} finally {
+			booting = false
+		}
+	}
+
+	function onResize(): void {
+		if (scene == null) return
+		const host = hostElement()
+		if (host == null) return
+		const dpr = Math.min(window.devicePixelRatio || 1, 2)
+		scene.resize(host.clientWidth || window.innerWidth, host.clientHeight || window.innerHeight, dpr)
+	}
+
+	onReady(() => {
+		boot()
+	})
+
+	onShow(() => {
+		if (scene != null) scene.start()
+		else boot()
+	})
+
+	onHide(() => {
+		if (scene != null) scene.stop()
+	})
+
+	onUnload(() => {
+		if (typeof window !== 'undefined') {
+			window.removeEventListener('resize', onResize)
+		}
+		if (scene != null) {
+			scene.dispose()
+			scene = null
+		}
+	})
+	// #endif
+</script>
+
+<style>
+	.holo-stage {
+		position: fixed;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		background-color: #000000;
+	}
+</style>

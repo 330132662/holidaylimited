@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+<title>3D 全息粒子圣诞树</title>
+<style>
+	html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden; }
+	#holo-canvas { display: block; width: 100vw; height: 100vh; background: #000; }
+</style>
+</head>
+<body>
+<canvas id="holo-canvas"></canvas>
+<script type="module">
+	import { createHoloScene } from './holo-scene.js'
+
+	const canvas = document.getElementById('holo-canvas')
+	const scene = createHoloScene({ canvas })
+
+	function resize() {
+		const dpr = Math.min(window.devicePixelRatio || 1, 2)
+		scene.resize(window.innerWidth, window.innerHeight, dpr)
+	}
+	window.addEventListener('resize', resize)
+	resize()
+
+	// 支持 ?t=毫秒 定格某一帧，便于校验画面
+	const params = new URLSearchParams(location.search)
+	const at = params.get('t')
+	if (at !== null && at !== '') {
+		scene.renderAt(Number(at) || 0)
+	} else {
+		scene.start()
+	}
+	window.__holo = scene
+	window.__ready = true
+</script>
+</body>
+</html>
