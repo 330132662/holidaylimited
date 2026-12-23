@@ -8,7 +8,7 @@
  *  1. 粒子树：单 Points + 自定义 ShaderMaterial（~9 万点），GPU 内算颜色/生长/闪烁
  *  2. 螺旋缎带：程序化条带 BufferGeometry（加法混合 + 横截面柔边 + 外发光层）
  *  3. 星芒：CanvasTexture 十字星芒 Sprite，常亮 + 轻微闪烁
- *  4. 光环：开场空中青绿光环 + 树底地面椭圆光晕
+ *  4. 光环：仅保留树底地面椭圆光晕（开场空中光环已移除）
  *  5. 文字：每字符独立 CanvasTexture Sprite，逐字淡入
  *  6. 开场圣诞帽：独立 Points（红金混合），向上漏斗散开并淡出
  *
@@ -445,7 +445,7 @@ export function createHoloScene(options) {
 	star.scale.setScalar(0.66)
 	scene.add(star)
 
-	// ---------- 光环 ----------
+	// ---------- 地面光晕 ----------
 	function makeRing(inner, outer, seg) {
 		const geo = new THREE.RingGeometry(inner, outer, seg)
 		track(geo)
