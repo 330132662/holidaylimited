@@ -28,8 +28,7 @@ const TREE_R = 0.74
 const TREE_BOTTOM = -0.95
 const TREE_TOP = TREE_BOTTOM + TREE_H
 const STAR_Y = TREE_TOP + 0.11
-const RING_AIR_Y = TREE_TOP + 0.36
-const HAT_CY = TREE_TOP + 0.66
+const HAT_CY = -0.24          // 帽形几何上下对称，视觉重心落在屏幕垂直中心
 const TEXT1_Y = -1.20
 const TEXT2_Y = -1.44
 const LAYERS = 7
@@ -38,7 +37,7 @@ const TURNS = 5.5
 // ---------------- 粒子规模 ----------------
 const TREE_POINTS = 95000
 const TRUNK_POINTS = 900
-const HAT_POINTS = 900
+const HAT_POINTS = 7000
 const DUST_POINTS = 420
 
 // ---------------- 色相关键帧（度） ----------------
@@ -183,10 +182,27 @@ void main(){
 
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
-  float tw = 0.75 + 0.25 * sin(uTime * 3.0 + s * 33.0);
+  float tw = 0.82 + 0.18 * sin(uTime * 3.0 + s * 33.0);
   gl_PointSize = aSize * uSize * uPix / max(0.05, -mv.z);
-  vColor = aRed > 0.75 ? hsl2rgb(352.0, 1.0, 0.58) : hsl2rgb(44.0, 1.0, 0.70);
-  vAlpha = uAlpha * tw * 0.85;
+  if(aRed > 0.75) vColor = hsl2rgb(352.0, 1.0, 0.46);
+  else if(aRed > 0.25) vColor = hsl2rgb(43.0, 1.0, 0.66);
+  else vColor = hsl2rgb(45.0, 0.25, 0.92);
+  vAlpha = uAlpha * tw * 0.78;
+}
+`
+
+// 帽子用更硬的点核，保证轮廓清晰不糊
+const HAT_FRAG = `
+varying vec3 vColor;
+varying float vAlpha;
+
+void main(){
+  float d = length(gl_PointCoord - 0.5);
+  float glow = smoothstep(0.5, 0.10, d);
+  float core = pow(glow, 2.6);
+  float a = core * vAlpha;
+  if(a < 0.004) discard;
+  gl_FragColor = vec4(vColor * (1.05 + core * 1.3), a);
 }
 `
 
@@ -443,10 +459,6 @@ export function createHoloScene(options) {
 		scene.add(mesh)
 		return { mesh, mat }
 	}
-	const airRing = makeRing(TREE_R * 0.72, TREE_R * 0.76, 128)
-	airRing.mesh.position.y = RING_AIR_Y
-	const airRingGlow = makeRing(TREE_R * 0.66, TREE_R * 0.86, 128)
-	airRingGlow.mesh.position.y = RING_AIR_Y
 	const floorRing = makeRing(TREE_R * 0.50, TREE_R * 0.54, 128)
 	floorRing.mesh.position.y = TREE_BOTTOM - 0.004
 	const floorRing2 = makeRing(TREE_R * 0.46, TREE_R * 0.78, 128)
@@ -498,55 +510,78 @@ export function createHoloScene(options) {
 	scene.add(dust)
 
 	// ---------- 开场圣诞帽 ----------
+	// 帽形由三部分参数化：帽檐扁椭圆环带、向右弯折的圆锥帽体、末端绒球，粒子严格贴表面排布
 	const hatGeo = new THREE.BufferGeometry()
 	const hatPos = new Float32Array(HAT_POINTS * 3)
 	const hatSeed = new Float32Array(HAT_POINTS)
 	const hatRed = new Float32Array(HAT_POINTS)
 	const hatSize = new Float32Array(HAT_POINTS)
-	const HAT_H = 0.3
-	const HAT_W = 0.34
-	for (let i = 0; i < HAT_POINTS; i++) {
-		const p = rnd()
-		let x = 0
-		let y = 0
-		let red = 0
-		if (p < 0.72) {
-			// 帽体：越往上越窄并向一侧弯
-			const u = Math.pow(rnd(), 0.8)
-			const half = (HAT_W / 2) * (1 - u * 0.9) + 0.008
-			x = (rnd() * 2 - 1) * half + 0.09 * HAT_W * u * u
-			y = u * HAT_H
-			red = rnd() < 0.85 ? 2 : 1
-		} else if (p < 0.94) {
-			// 白绒帽檐
-			x = (rnd() * 2 - 1) * HAT_W * 0.56
-			y = (rnd() - 0.5) * HAT_H * 0.10
-			red = rnd() < 0.5 ? 2 : 1
-		} else {
-			// 绒球
-			const a = rnd() * TAU
-			const rr = Math.sqrt(rnd()) * HAT_W * 0.11
-			x = 0.09 * HAT_W + Math.cos(a) * rr
-			y = HAT_H * 1.0 + Math.sin(a) * rr
-			red = 0
+	const HAT_H = 0.52
+	const HAT_W = 0.265
+	const BRIM_RX = 0.305
+	const BRIM_RY = 0.045
+	const axisAt = (v) => {
+		// 帽体中心线：向右弯折、越往帽尖越趋水平，形成经典圣诞帽的软塌轮廓
+		const r = HAT_W * Math.pow(1 - v, 1.25) + 0.004
+		return { x: 1.15 * HAT_W * Math.pow(v, 1.7), y: HAT_H * Math.sin(v * Math.PI * 0.62), r: r }
+	}
+	const tip = axisAt(1)
+	let idx = 0
+	// 帽体表面：分层环，环上点数随半径变化，保证轮廓清晰不松散
+	const CONE_LAYERS = 34
+	for (let l = 0; l <= CONE_LAYERS && idx < HAT_POINTS; l++) {
+		const v = l / CONE_LAYERS
+		const a = axisAt(v)
+		const ring = Math.max(10, Math.round(190 * (a.r / HAT_W) + 14))
+		for (let k = 0; k < ring && idx < HAT_POINTS; k++) {
+			const ang = (k / ring) * TAU + rnd() * 0.12
+			const rr = a.r * (1 + (rnd() - 0.5) * 0.05)
+			hatPos[idx * 3] = a.x + Math.cos(ang) * rr
+			hatPos[idx * 3 + 1] = HAT_CY + a.y + (rnd() - 0.5) * 0.006
+			hatPos[idx * 3 + 2] = Math.sin(ang) * rr * 0.55
+			hatSeed[idx] = rnd()
+			hatRed[idx] = 1
+			hatSize[idx] = 1.0 + rnd() * 0.9
+			idx++
 		}
-		hatPos[i * 3] = x
-		hatPos[i * 3 + 1] = HAT_CY + y
-		hatPos[i * 3 + 2] = (rnd() - 0.5) * 0.04
-		hatSeed[i] = rnd()
-		hatRed[i] = red > 1.5 ? 1 : 0
-		hatSize[i] = 0.9 + rnd() * 1.3
+	}
+	// 帽檐：扁椭圆环带（白色绒边），只在外圈密集排布，边缘更清晰
+	while (idx < HAT_POINTS * 0.86) {
+		const ang = rnd() * TAU
+		const t = 0.80 + rnd() * 0.20
+		const x = Math.cos(ang) * BRIM_RX * t
+		const z = Math.sin(ang) * BRIM_RX * t * 0.40
+		hatPos[idx * 3] = x
+		hatPos[idx * 3 + 1] = HAT_CY - BRIM_RY * 0.2 + (rnd() - 0.5) * BRIM_RY * 0.8
+		hatPos[idx * 3 + 2] = z
+		hatSeed[idx] = rnd()
+		hatRed[idx] = 0.5
+		hatSize[idx] = 1.1 + rnd() * 0.9
+		idx++
+	}
+	// 绒球：球面密排
+	while (idx < HAT_POINTS) {
+		const a1 = rnd() * TAU
+		const a2 = Math.acos(2 * rnd() - 1)
+		const rr = 0.052 * (0.92 + rnd() * 0.12)
+		hatPos[idx * 3] = tip.x + Math.sin(a2) * Math.cos(a1) * rr
+		hatPos[idx * 3 + 1] = HAT_CY + tip.y + Math.cos(a2) * rr
+		hatPos[idx * 3 + 2] = Math.sin(a2) * Math.sin(a1) * rr * 0.7
+		hatSeed[idx] = rnd()
+		hatRed[idx] = 0
+		hatSize[idx] = 1.2 + rnd() * 0.9
+		idx++
 	}
 	hatGeo.setAttribute('position', new THREE.BufferAttribute(hatPos, 3))
 	hatGeo.setAttribute('aSeed', new THREE.BufferAttribute(hatSeed, 1))
 	hatGeo.setAttribute('aRed', new THREE.BufferAttribute(hatRed, 1))
 	hatGeo.setAttribute('aSize', new THREE.BufferAttribute(hatSize, 1))
 	track(hatGeo)
-	const hatUniforms = { uTime: { value: 0 }, uDisp: { value: 0 }, uAlpha: { value: 1 }, uSize: { value: 11.0 }, uPix: { value: 1 } }
+	const hatUniforms = { uTime: { value: 0 }, uDisp: { value: 0 }, uAlpha: { value: 1 }, uSize: { value: 15.0 }, uPix: { value: 1 } }
 	const hatMat = new THREE.ShaderMaterial({
 		uniforms: hatUniforms,
 		vertexShader: HAT_VERT,
-		fragmentShader: TREE_FRAG,
+		fragmentShader: HAT_FRAG,
 		transparent: true,
 		depthWrite: false,
 		blending: THREE.AdditiveBlending
@@ -644,7 +679,7 @@ export function createHoloScene(options) {
 	track(introMat)
 	const introSprite = new THREE.Sprite(introMat)
 	const introCapH = 0.052
-	introSprite.position.set(0, HAT_CY - HAT_H * 0.78, 0.3)
+	introSprite.position.set(0, HAT_CY - 0.115, 0.3)
 	introSprite.scale.set(introCapH * (introGlyph.w / introGlyph.h), introCapH, 1)
 	scene.add(introSprite)
 
@@ -715,12 +750,6 @@ export function createHoloScene(options) {
 		introSprite.visible = hatAlpha > 0.002
 
 		tmpColor.setHSL(hue / 360, 0.9, 0.62)
-		// 空中光环：3.4s 亮起，树长成后淡出
-		const airOn = smoothStep(3400, 4400, t) * (1 - smoothStep(10000, 12600, t))
-		airRing.mat.color.copy(tmpColor)
-		airRingGlow.mat.color.copy(tmpColor)
-		airRing.mat.opacity = airOn * 0.9
-		airRingGlow.mat.opacity = airOn * 0.16
 		// 地面光晕
 		const floorOn = smoothStep(6200, 11800, t) * collapse
 		floorRing.mat.color.copy(tmpColor)

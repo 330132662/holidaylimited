@@ -17,8 +17,22 @@
 	const canvas = document.getElementById('holo-canvas')
 	const scene = createHoloScene({ canvas })
 
+	// 可选：?vw=422&vh=750 固定为手机竖屏比例预览
+	const params0 = new URLSearchParams(location.search)
+	const fw = Number(params0.get('vw') || 0)
+	const fh = Number(params0.get('vh') || 0)
+
 	function resize() {
 		const dpr = Math.min(window.devicePixelRatio || 1, 2)
+		if (fw > 0 && fh > 0) {
+			canvas.style.width = fw + 'px'
+			canvas.style.height = fh + 'px'
+			canvas.style.position = 'absolute'
+			canvas.style.left = Math.max(0, (window.innerWidth - fw) / 2) + 'px'
+			canvas.style.top = Math.max(0, (window.innerHeight - fh) / 2) + 'px'
+			scene.resize(fw, fh, dpr)
+			return
+		}
 		scene.resize(window.innerWidth, window.innerHeight, dpr)
 	}
 	window.addEventListener('resize', resize)
