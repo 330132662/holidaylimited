@@ -1,0 +1,127 @@
+<template>
+	<view class="stage">
+		<canvas type="2d" id="holo-canvas" class="holo-canvas" :style="canvasStyle"></canvas>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { DPR_CAP } from './hologram-config'
+	import { HologramEngine } from './hologram-engine'
+
+	const canvasStyle = ref('')
+	const engine = new HologramEngine(uni as any)
+	// 小程序端异步回调中 getCurrentInstance() 返回 null，必须在 setup 阶段保存
+	const instance = getCurrentInstance()
+	let active = false
+	let attached = false
+	let attachCount = 0
+	let maxAttach = 6
+	let retryTimer = -1
+	let windowW = 0
+	let windowH = 0
+	let dpr = 1
+
+	function applySize(): void {
+		const info = uni.getWindowInfo()
+		if (info == null) return
+		windowW = info.windowWidth
+		windowH = info.windowHeight
+		if (info.pixelRatio > 0) dpr = Math.min(DPR_CAP, info.pixelRatio)
+		if (windowW > 0 && windowH > 0) {
+			canvasStyle.value = 'width:' + windowW + 'px;height:' + windowH + 'px'
+		}
+	}
+
+	function clearRetry(): void {
+		if (retryTimer >= 0) {
+			clearTimeout(retryTimer)
+			retryTimer = -1
+		}
+	}
+
+	function retryAttach(): void {
+		if (engine.destroyed || !active || attachCount >= maxAttach) return
+		clearRetry()
+		retryTimer = setTimeout((): void => {
+			retryTimer = -1
+			queryCanvas()
+		}, 150)
+	}
+
+	function queryCanvas(): void {
+		if (attached || engine.destroyed || attachCount >= maxAttach) return
+		attachCount++
+		const query = uni.createSelectorQuery()
+		if (instance != null && instance.proxy != null) query.in(instance.proxy)
+		query.select('#holo-canvas').fields({ node: true, size: true }).exec((res: any): void => {
+			if (engine.destroyed || attached) return
+			const list = res as any[]
+			const item = list != null && list.length > 0 ? list[0] : null
+			let node: any = item != null ? item.node : null
+			// #ifdef H5
+			if (node == null) {
+				const g: any = typeof globalThis !== 'undefined' ? (globalThis as any) : null
+				if (g != null && g.document != null) node = g.document.getElementById('holo-canvas')
+			}
+			// #endif
+			let w = item != null && item.width != null ? (item.width as number) : 0
+			let h = item != null && item.height != null ? (item.height as number) : 0
+			if (w <= 0 || h <= 0) {
+				w = windowW
+				h = windowH
+			}
+			if (node == null || w <= 0 || h <= 0) {
+				retryAttach()
+				return
+			}
+			if (!engine.attach(node, w, h, dpr)) {
+				retryAttach()
+				return
+			}
+			attached = true
+			clearRetry()
+			if (active) engine.start()
+		})
+	}
+
+	applySize()
+
+	onReady((): void => {
+		if (canvasStyle.value.length === 0) applySize()
+		queryCanvas()
+	})
+
+	onShow((): void => {
+		active = true
+		if (attached) engine.resume()
+		else queryCanvas()
+	})
+
+	onHide((): void => {
+		active = false
+		clearRetry()
+		engine.pause()
+	})
+
+	onUnload((): void => {
+		active = false
+		clearRetry()
+		engine.pause()
+		engine.destroy()
+	})
+</script>
+
+<style>
+	.stage {
+		position: fixed;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		background-color: #000000;
+	}
+
+	.holo-canvas {
+		background-color: #000000;
+	}
+</style>
