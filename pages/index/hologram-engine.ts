@@ -8,12 +8,17 @@ import {
 	PARTICLE_SEED, DESIGN_WIDTH, DESIGN_HEIGHT,
 	INTRO_HAT_FADE_START, INTRO_END, GROWTH_START, GROWTH_END, OUTRO_START,
 	OUTRO_COLLAPSE_MS, SPIRAL_TURNS, SPIRAL_SPEED, SPIRAL_SEGMENTS, SPIRAL_HEAD_SIZE,
+	SPIRAL_GLOW_WIDTH, SPIRAL_MID_WIDTH, SPIRAL_CORE_WIDTH,
 	HUE_CYCLE, HUE_SATURATION, HUE_LIGHTNESS,
 	TREE_HEIGHT_RATIO, TREE_WIDTH_RATIO, STAR_OFFSET, STAR_DRAW_SIZE, STAR_SPRITE_SIZE,
 	STAR_FLICKER_CYCLES, STAR_FLICKER_CYCLES_2, DEPTH_TILT, TEXT_GAP_RATIO, TEXT_LINE_GAP,
-	TREE_LAYERS, FIBERS_PER_LAYER, FIBER_LINE_WIDTH, FIBER_ALPHA, PARTICLE_ALPHA,
+	TREE_LAYERS, FIBERS_PER_LAYER, FIBER_SAG_RATIO, FIBER_BOW, FIBER_INNER,
+	FIBER_BACK_ALPHA, FIBER_BACK_WIDTH, FIBER_FRONT_ALPHA, FIBER_FRONT_WIDTH,
+	FIBER_GLOW_ALPHA, FIBER_GLOW_WIDTH, FIBER_TIP_ALPHA, FIBER_TIP_SIZE,
+	HAZE_ALPHA, HAZE_WIDTH_K, HAZE_HEIGHT_K, HAZE_SPRITE_SIZE,
+	PARTICLE_ALPHA, PARTICLE_VOLUME_RATIO, PARTICLE_VOLUME_ALPHA_K, PARTICLE_WHITE_RATIO,
 	PARTICLE_SIZE_MIN, PARTICLE_SIZE_MAX, TWINKLE_CYCLES, FLOW_CYCLES, FLOW_AMPLITUDE,
-	RING_LINE_WIDTH, RING_ALPHA, SILVER_COLOR, SILVER_GLOW_ALPHA, SILVER_CORE_ALPHA,
+	RING_LINE_WIDTH, RING_ALPHA, SILVER_COLOR, SILVER_GLOW_ALPHA, SILVER_MID_ALPHA, SILVER_CORE_ALPHA,
 	WARM_WHITE, BG_NOISE_DENSITY, BG_NOISE_ALPHA, BG_STAR_COUNT, SPARKLE_COUNT,
 	SCRIPT_FONT_FAMILY, SCRIPT_FONT_URL, SCRIPT_FONT_STACK, CAPTION_FONT_STACK,
 	INTRO_CAPTION, INTRO_CAPTION_SIZE, INTRO_CAPTION_SPACING, GOLD_STOPS, TEXT_LINES,
@@ -114,6 +119,8 @@ export class HologramEngine {
 	// 离屏缓存
 	glowBase: any = null
 	glowTinted: any = null
+	hazeBase: any = null
+	hazeTinted: any = null
 	hatRed: any = null
 	hatGold: any = null
 	starSprite: any = null
@@ -124,17 +131,28 @@ export class HologramEngine {
 	lastHue: number = -1
 	textSprites: TextSprite[] = []
 
-	// 圆锥点云（并行数组，避免每帧创建临时对象）
-	ux: number[] = []
-	uz: number[] = []
+	// 沿光纤伞面分布的粒子（相对树心 / 树底的偏移，避免每帧三角函数）
+	px: number[] = []
+	py: number[] = []
 	h01: number[] = []
 	rank: number[] = []
 	seed: number[] = []
 	front: number[] = []
 	sizeK: number[] = []
-	fiberL: number[] = []
-	fiberA: number[] = []
-	fiberR: number[] = []
+	volume: number[] = [] // 1=自由体积粒子（更暗），0=贴附伞面的表面粒子
+	white: number[] = []
+	// 层叠放射光纤：起点 / 二次贝塞尔控制点 / 末端（相对树心与树底的偏移）
+	fibL: number[] = []
+	fibX0: number[] = []
+	fibY0: number[] = []
+	fibCX: number[] = []
+	fibCY: number[] = []
+	fibX1: number[] = []
+	fibY1: number[] = []
+	fibBack: number[] = [] // 1=背面（先画、更暗更细），0=正面
+	fibTip: number[] = [] // 1=该枝条末端带高光
+	// 按绘图顺序预排好的索引：先背面后正面，画家算法制造纵深
+	fibOrder: number[] = []
 
 	// 帽子粒子
 	hatX: number[] = []
@@ -226,22 +244,33 @@ export class HologramEngine {
 		this.platform = null
 		this.glowBase = null
 		this.glowTinted = null
+		this.hazeBase = null
+		this.hazeTinted = null
 		this.hatRed = null
 		this.hatGold = null
 		this.starSprite = null
 		this.sparkleSprite = null
 		this.bgSprite = null
 		this.textSprites = []
-		this.ux = []
-		this.uz = []
+		this.px = []
+		this.py = []
 		this.h01 = []
 		this.rank = []
 		this.seed = []
 		this.front = []
 		this.sizeK = []
-		this.fiberL = []
-		this.fiberA = []
-		this.fiberR = []
+		this.volume = []
+		this.white = []
+		this.fibL = []
+		this.fibX0 = []
+		this.fibY0 = []
+		this.fibCX = []
+		this.fibCY = []
+		this.fibX1 = []
+		this.fibY1 = []
+		this.fibBack = []
+		this.fibTip = []
+		this.fibOrder = []
 		this.hatX = []
 		this.hatY = []
 		this.hatDX = []
@@ -430,9 +459,29 @@ export class HologramEngine {
 		this.hatGold = this.tint(this.glowBase, P, HAT_GOLD)
 		this.sparkleSprite = this.tint(this.glowBase, P, 'hsla(43,100%,78%,1)')
 		this.spriteOK = this.canvasSourceSupported && this.glowBase != null && this.glowTinted != null
+		this.hazeBase = this.spriteOK ? this.buildHazeSprite() : null
+		this.hazeTinted = this.spriteOK ? this.makeOffscreen(HAZE_SPRITE_SIZE, HAZE_SPRITE_SIZE) : null
 		this.lastHue = -1
 		this.starSprite = this.buildStarSprite()
 		this.bgSprite = this.buildBackground()
+	}
+
+	/** 体积雾底图：非常柔的径向渐变，用于给树体铺一层纵深光晕 */
+	buildHazeSprite(): any {
+		const N = HAZE_SPRITE_SIZE
+		const c = this.makeOffscreen(N, N)
+		const g = this.ctx2d(c)
+		if (g == null) return null
+		if (typeof g.createRadialGradient !== 'function') return null
+		const m = N / 2
+		const grad = g.createRadialGradient(m, m, 0, m, m, m)
+		grad.addColorStop(0, 'rgba(255,255,255,0.55)')
+		grad.addColorStop(0.28, 'rgba(255,255,255,0.3)')
+		grad.addColorStop(0.62, 'rgba(255,255,255,0.09)')
+		grad.addColorStop(1, 'rgba(255,255,255,0)')
+		g.fillStyle = grad
+		g.fillRect(0, 0, N, N)
+		return c
 	}
 
 	buildStarSprite(): any {
@@ -528,38 +577,97 @@ export class HologramEngine {
 	}
 
 	buildParticles(): void {
-		this.ux = []
-		this.uz = []
+		this.px = []
+		this.py = []
 		this.h01 = []
 		this.rank = []
 		this.seed = []
 		this.front = []
 		this.sizeK = []
-		this.fiberL = []
-		this.fiberA = []
-		this.fiberR = []
+		this.volume = []
+		this.white = []
+		this.fibL = []
+		this.fibX0 = []
+		this.fibY0 = []
+		this.fibCX = []
+		this.fibCY = []
+		this.fibX1 = []
+		this.fibY1 = []
+		this.fibBack = []
+		this.fibTip = []
+		this.fibOrder = []
 		const rng = new Rng(PARTICLE_SEED)
+		// 粒子贴着每一层的放射光纤伞面分布，外缘更密，形成雾状枝叶；
+		// 另有部分粒子自由填充锥体内部，把层间空隙连成连续雾体
 		for (let i = 0; i < PARTICLE_COUNT; i++) {
-			const layer = Math.floor(rng.next() * TREE_LAYERS)
-			const hj = clamp01((layer + rng.next() * 0.8) / TREE_LAYERS)
-			const theta = rng.next() * TAU
-			const radial = Math.pow(rng.next(), 0.62) * (1 - hj) * (0.92 + rng.next() * 0.1)
+			const volume = rng.next() < PARTICLE_VOLUME_RATIO
+			let hj = 0
+			let r = 0
+			let y = 0
+			if (volume) {
+				hj = rng.next()
+				r = this.R * (1 - hj) * Math.pow(rng.next(), 0.55) * 0.95
+				y = -this.treeH * hj + r * FIBER_SAG_RATIO * 0.4 * (rng.next() - 0.3)
+			} else {
+				const layer = Math.floor(rng.next() * TREE_LAYERS)
+				hj = (layer + 0.5) / TREE_LAYERS
+				const along = Math.pow(rng.next(), 0.72)
+				r = this.R * (1 - hj) * (FIBER_INNER + (1 - FIBER_INNER) * along) * (0.88 + 0.2 * rng.next())
+				// 上下沿留毛边：裙摆高度内随机抖动，避免层与层之间出现生硬的水平切线
+				const sag = r * FIBER_SAG_RATIO
+				const yTop = -this.treeH * (hj + 0.45 / TREE_LAYERS) - sag * 0.2 + sag * 1.4 * rng.next()
+				y = yTop
+			}
+			const theta = TAU * rng.next()
 			this.h01.push(hj)
-			this.ux.push(radial * Math.sin(theta))
-			this.uz.push(radial * Math.cos(theta))
+			this.px.push(r * Math.sin(theta))
+			this.py.push(y + r * Math.cos(theta) * DEPTH_TILT)
 			this.front.push(0.5 + 0.5 * Math.cos(theta))
 			this.rank.push(rng.next())
 			this.seed.push(rng.next())
 			this.sizeK.push(rng.next())
+			this.volume.push(volume ? 1 : 0)
+			this.white.push(rng.next() < PARTICLE_WHITE_RATIO ? 1 : 0)
 		}
+		// 每层一束放射光纤细线：起点在枝心、末端向外下垂，用二次贝塞尔弯出枝条弧线
+		const back: number[] = []
+		const front: number[] = []
 		for (let l = 0; l < TREE_LAYERS; l++) {
 			const hj = (l + 0.5) / TREE_LAYERS
+			const yTop = -this.treeH * (hj + 0.45 / TREE_LAYERS)
 			for (let f = 0; f < FIBERS_PER_LAYER; f++) {
-				this.fiberL.push(hj)
-				this.fiberA.push(TAU * f / FIBERS_PER_LAYER + l * 0.37 + (rng.next() - 0.5) * 0.12)
-				this.fiberR.push(0.82 + rng.next() * 0.24)
+				const idx = l * FIBERS_PER_LAYER + f
+				const theta = TAU * f / FIBERS_PER_LAYER + l * 0.21 + (rng.next() - 0.5) * 0.045
+				const sn = Math.sin(theta)
+				const cs = Math.cos(theta)
+				const depth = 0.5 + 0.5 * cs // 1=正对镜头（靠前），0=树背面
+				const len = 0.55 + 0.5 * rng.next()
+				const r1 = this.R * (1 - hj) * len
+				// 起点半径随机错开，避免所有枝条堆在同一根轴上形成过亮的竖直针芯
+				const r0 = r1 * (FIBER_INNER + 0.42 * rng.next())
+				// 下垂量与该层半径成正比：各层裙摆斜率一致，顶部不会被拉成竖直针刺
+				const d = r1 * FIBER_SAG_RATIO * (0.45 + 0.9 * rng.next())
+				const y0 = yTop - d * 0.18 * rng.next()
+				// 控制点略低于两端连线中点，枝条呈下垂弧度，读起来像有厚度的伞骨
+				const rc = (r0 + r1) * 0.5
+				const yc = y0 + d * 0.5 + (r1 - r0) * FIBER_BOW * 0.35
+				this.fibL.push(hj)
+				this.fibX0.push(r0 * sn)
+				this.fibY0.push(y0 + r0 * cs * DEPTH_TILT)
+				this.fibCX.push(rc * sn)
+				this.fibCY.push(yc + rc * cs * DEPTH_TILT)
+				this.fibX1.push(r1 * sn)
+				this.fibY1.push(y0 + d + r1 * cs * DEPTH_TILT)
+				const isBack = depth < 0.5
+				this.fibBack.push(isBack ? 1 : 0)
+				this.fibTip.push(depth > 0.62 && rng.next() < 0.42 ? 1 : 0)
+				if (isBack) back.push(idx)
+				else front.push(idx)
 			}
 		}
+		// 预排绘图顺序：背面枝条先画（更暗更细），正面枝条后画压在上面 → 遮挡与纵深
+		for (let i = 0; i < back.length; i++) this.fibOrder.push(back[i])
+		for (let i = 0; i < front.length; i++) this.fibOrder.push(front[i])
 	}
 
 	buildHat(): void {
@@ -753,6 +861,7 @@ export class HologramEngine {
 
 		ctx.globalCompositeOperation = 'lighter'
 		this.drawRings()
+		this.drawHaze()
 		this.drawFibers()
 		this.drawParticles()
 		this.drawSpiral(t)
@@ -779,6 +888,19 @@ export class HologramEngine {
 		g.fillStyle = hsla(hue, HUE_SATURATION, HUE_LIGHTNESS, 1)
 		g.fillRect(0, 0, P, P)
 		g.globalCompositeOperation = 'source-over'
+		// 体积雾与粒子同色相同步着色，避免出现两套色
+		const hg = this.ctx2d(this.hazeTinted)
+		if (hg != null && this.hazeBase != null) {
+			const N = HAZE_SPRITE_SIZE
+			hg.globalCompositeOperation = 'source-over'
+			hg.globalAlpha = 1
+			hg.clearRect(0, 0, N, N)
+			hg.drawImage(this.hazeBase, 0, 0)
+			hg.globalCompositeOperation = 'source-in'
+			hg.fillStyle = hsla(hue, HUE_SATURATION, HUE_LIGHTNESS, 1)
+			hg.fillRect(0, 0, N, N)
+			hg.globalCompositeOperation = 'source-over'
+		}
 	}
 
 	drawBackground(): void {
@@ -822,28 +944,91 @@ export class HologramEngine {
 		ctx.stroke()
 	}
 
-	/** 层叠枝叶：水平放射状光纤细线，整批合成一个 path 后一次 stroke */
+	/** 层叠枝叶：背面枝条先画（暗、细）再画正面（亮、粗），叠出圆锥的厚度与遮挡 */
 	drawFibers(): void {
 		const env = this.treeEnv
 		if (env <= 0.001) return
 		const ctx: any = this.ctx
 		const c = this.collapse
 		const S = this.S
+		const bx = this.cx
+		const by = this.treeBottomY
+		const limit = this.growth + 1 / TREE_LAYERS
+		const hasCurve = typeof ctx.quadraticCurveTo === 'function'
 		ctx.globalAlpha = 1
+
+		// 背面一批：整批一个 path
 		ctx.beginPath()
-		for (let i = 0; i < this.fiberL.length; i++) {
-			const hj = this.fiberL[i]
-			if (hj > this.growth + 0.03) continue
-			const r = this.R * (1 - hj) * this.fiberR[i] * c
-			const a = this.fiberA[i] + Math.sin(this.phase * FLOW_CYCLES + this.fiberR[i] * TAU) * 0.012
-			const y = this.treeBottomY - hj * this.treeH * c
-			const tilt = DEPTH_TILT * c
-			ctx.moveTo(this.cx + r * 0.1 * Math.sin(a), y + r * 0.1 * Math.cos(a) * tilt)
-			ctx.lineTo(this.cx + r * Math.sin(a), y + r * Math.cos(a) * tilt)
+		let backCount = 0
+		for (let k = 0; k < this.fibOrder.length; k++) {
+			const i = this.fibOrder[k]
+			if (this.fibBack[i] === 0) break
+			if (this.fibL[i] > limit) continue
+			ctx.moveTo(bx + this.fibX0[i] * c, by + this.fibY0[i] * c)
+			if (hasCurve) {
+				ctx.quadraticCurveTo(bx + this.fibCX[i] * c, by + this.fibCY[i] * c,
+					bx + this.fibX1[i] * c, by + this.fibY1[i] * c)
+			} else {
+				ctx.lineTo(bx + this.fibX1[i] * c, by + this.fibY1[i] * c)
+			}
+			backCount++
 		}
-		ctx.strokeStyle = hsla(this.hue, 100, 72, FIBER_ALPHA * env)
-		ctx.lineWidth = FIBER_LINE_WIDTH * S
+		if (backCount > 0) {
+			ctx.strokeStyle = hsla(this.hue, 100, 58, FIBER_BACK_ALPHA * env)
+			ctx.lineWidth = FIBER_BACK_WIDTH * S
+			ctx.stroke()
+		}
+
+		// 正面一批：先铺一层宽柔光，再压高亮细线
+		ctx.beginPath()
+		let frontCount = 0
+		for (let k = 0; k < this.fibOrder.length; k++) {
+			const i = this.fibOrder[k]
+			if (this.fibBack[i] === 1) continue
+			if (this.fibL[i] > limit) continue
+			ctx.moveTo(bx + this.fibX0[i] * c, by + this.fibY0[i] * c)
+			if (hasCurve) {
+				ctx.quadraticCurveTo(bx + this.fibCX[i] * c, by + this.fibCY[i] * c,
+					bx + this.fibX1[i] * c, by + this.fibY1[i] * c)
+			} else {
+				ctx.lineTo(bx + this.fibX1[i] * c, by + this.fibY1[i] * c)
+			}
+			frontCount++
+		}
+		if (frontCount === 0) return
+		ctx.strokeStyle = hsla(this.hue, 100, 62, FIBER_GLOW_ALPHA * env)
+		ctx.lineWidth = FIBER_GLOW_WIDTH * S
 		ctx.stroke()
+		ctx.strokeStyle = hsla(this.hue, 100, 80, FIBER_FRONT_ALPHA * env)
+		ctx.lineWidth = FIBER_FRONT_WIDTH * S
+		ctx.stroke()
+
+		// 正面枝条外缘高光：让每根枝尖有受光的亮点，强化立体颗粒感
+		if (!this.spriteOK) return
+		const tipSize = FIBER_TIP_SIZE * S
+		for (let k = 0; k < this.fibOrder.length; k++) {
+			const i = this.fibOrder[k]
+			if (this.fibBack[i] === 1 || this.fibTip[i] === 0) continue
+			if (this.fibL[i] > limit) continue
+			const tw = 0.7 + 0.3 * Math.sin(TWINKLE_CYCLES * this.phase + i * 0.7)
+			ctx.globalAlpha = FIBER_TIP_ALPHA * env * tw * c
+			const s = tipSize * (0.8 + 0.4 * tw)
+			ctx.drawImage(this.glowTinted, bx + this.fibX1[i] * c - s / 2, by + this.fibY1[i] * c - s / 2, s, s)
+		}
+		ctx.globalAlpha = 1
+	}
+
+	/** 树体体积雾：树后一大团随色相变化的柔光，制造内部纵深 */
+	drawHaze(): void {
+		const env = this.treeEnv
+		if (env <= 0.001 || this.hazeTinted == null || !this.spriteOK) return
+		const ctx: any = this.ctx
+		const c = this.collapse
+		const w = this.R * 2 * HAZE_WIDTH_K
+		const h = this.treeH * HAZE_HEIGHT_K
+		ctx.globalAlpha = HAZE_ALPHA * env
+		ctx.drawImage(this.hazeTinted, this.cx - w / 2, this.treeBottomY - h * 0.57, w, h)
+		ctx.globalAlpha = 1
 	}
 
 	drawParticles(): void {
@@ -856,18 +1041,20 @@ export class HologramEngine {
 		const useSprite = this.spriteOK
 		if (!useSprite) ctx.fillStyle = hsla(this.hue, HUE_SATURATION, HUE_LIGHTNESS, 1)
 		for (let i = 0; i < PARTICLE_COUNT; i++) {
-			const layer = clamp01((this.growth - this.h01[i]) / 0.085)
+			const layer = clamp01((this.growth - this.h01[i]) / (0.85 / TREE_LAYERS))
 			if (layer <= 0) continue
 			const dens = clamp01((this.growth * 1.05 - this.rank[i]) / 0.12)
 			if (dens <= 0) continue
 			const tw = 0.78 + 0.22 * Math.sin(TWINKLE_CYCLES * phase + this.seed[i] * TAU)
 			const flow = Math.sin(FLOW_CYCLES * phase + this.seed[i] * TAU) * FLOW_AMPLITUDE * S
-			const x = this.cx + this.R * this.ux[i] * c + flow
-			const y = this.treeBottomY - this.h01[i] * this.treeH * c + this.R * DEPTH_TILT * this.uz[i] * c + flow * 0.5
-			ctx.globalAlpha = PARTICLE_ALPHA * env * layer * dens * tw * (0.42 + 0.58 * this.front[i])
+			const x = this.cx + this.px[i] * c + flow
+			const y = this.treeBottomY + this.py[i] * c + flow * 0.5
+			const volK = this.volume[i] === 1 ? PARTICLE_VOLUME_ALPHA_K : 1
+			ctx.globalAlpha = PARTICLE_ALPHA * env * layer * dens * tw * volK * (0.42 + 0.58 * this.front[i])
 			if (useSprite) {
 				const s = (PARTICLE_SIZE_MIN + (PARTICLE_SIZE_MAX - PARTICLE_SIZE_MIN) * this.sizeK[i]) * S * (0.6 + 0.4 * this.front[i])
-				ctx.drawImage(this.glowTinted, x - s / 2, y - s / 2, s, s)
+				// 少量银白闪点沿光纤叠出参考图里的高光颗粒感
+				ctx.drawImage(this.white[i] === 1 ? this.glowBase : this.glowTinted, x - s / 2, y - s / 2, s, s)
 			} else {
 				ctx.fillRect(x - S, y - S, 2 * S, 2 * S)
 			}
@@ -902,15 +1089,18 @@ export class HologramEngine {
 		}
 		ctx.strokeStyle = SILVER_COLOR
 		ctx.globalAlpha = SILVER_GLOW_ALPHA * env
-		ctx.lineWidth = 5 * S
+		ctx.lineWidth = SPIRAL_GLOW_WIDTH * S
+		ctx.stroke()
+		ctx.globalAlpha = SILVER_MID_ALPHA * env
+		ctx.lineWidth = SPIRAL_MID_WIDTH * S
 		ctx.stroke()
 		ctx.globalAlpha = SILVER_CORE_ALPHA * env
-		ctx.lineWidth = 1.1 * S
+		ctx.lineWidth = SPIRAL_CORE_WIDTH * S
 		ctx.stroke()
 		if (limit < 1 && this.spriteOK) {
 			const s = SPIRAL_HEAD_SIZE * S
-			ctx.globalAlpha = 0.7 * env
-			ctx.drawImage(this.glowTinted, headX - s / 2, headY - s / 2, s, s)
+			ctx.globalAlpha = 0.85 * env
+			ctx.drawImage(this.glowBase, headX - s / 2, headY - s / 2, s, s)
 		}
 	}
 
