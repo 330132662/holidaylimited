@@ -1,9 +1,9 @@
 {
-    "name": "uniui-x",
+    "name": "节日限定页面-北北物联",
     "appid": "__UNI__1E3AFE1",
-    "description": "",
+    "description": "节日限定页面-北北物联",
     "versionName": "1.0.0",
-    "versionCode": "100",
+    "versionCode": 1,
     "uni-app-x": {
         "styleIsolationVersion": "2",
         "vapor": true,
@@ -41,5 +41,16 @@
                 }
             }
         }
+    },
+    "web": {
+      "title": "节日限定页面-北北物联",
+      "router": {
+        "mode": "hash"
+      },
+      "optimization": {
+        "treeShaking": {
+          "enable": true
+        }
+      }
     }
 }

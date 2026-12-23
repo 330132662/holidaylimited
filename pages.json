@@ -3,7 +3,7 @@
 		{
 			"path": "pages/three/index",
 			"style": {
-				"navigationBarTitleText": "",
+				"navigationBarTitleText": "MerryChristmas",
 				"navigationStyle": "custom",
 				"backgroundColor": "#000000",
 				"disableScroll": true

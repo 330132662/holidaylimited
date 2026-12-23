@@ -37,7 +37,7 @@ const TURNS = 5.5
 // ---------------- 粒子规模 ----------------
 const TREE_POINTS = 95000
 const TRUNK_POINTS = 900
-const HAT_POINTS = 7000
+const HAT_POINTS = 12000
 const DUST_POINTS = 420
 
 // ---------------- 色相关键帧（度） ----------------
@@ -182,12 +182,15 @@ void main(){
 
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
-  float tw = 0.82 + 0.18 * sin(uTime * 3.0 + s * 33.0);
-  gl_PointSize = aSize * uSize * uPix / max(0.05, -mv.z);
-  if(aRed > 0.75) vColor = hsl2rgb(352.0, 1.0, 0.46);
-  else if(aRed > 0.25) vColor = hsl2rgb(43.0, 1.0, 0.66);
-  else vColor = hsl2rgb(45.0, 0.25, 0.92);
-  vAlpha = uAlpha * tw * 0.78;
+  float tw = 0.85 + 0.15 * sin(uTime * 3.0 + s * 33.0);
+  // 前后景明暗差：靠相机一侧更亮更大，背面更暗更小，形成圆柱体积感
+  float depthK = clamp((position.z + 0.10) / 0.20, 0.0, 1.0);
+  float shade = mix(0.45, 1.0, depthK);
+  gl_PointSize = aSize * uSize * uPix * mix(0.82, 1.05, depthK) / max(0.05, -mv.z);
+  if(aRed > 0.75) vColor = hsl2rgb(352.0, 1.0, mix(0.30, 0.52, depthK));
+  else if(aRed > 0.25) vColor = hsl2rgb(43.0, 1.0, mix(0.48, 0.72, depthK));
+  else vColor = hsl2rgb(45.0, 0.25, mix(0.72, 0.96, depthK));
+  vAlpha = uAlpha * tw * 0.92 * shade;
 }
 `
 
@@ -519,7 +522,7 @@ export function createHoloScene(options) {
 	const HAT_H = 0.52
 	const HAT_W = 0.265
 	const BRIM_RX = 0.305
-	const BRIM_RY = 0.045
+	const BRIM_RY = 0.06
 	const axisAt = (v) => {
 		// 帽体中心线：向右弯折、越往帽尖越趋水平，形成经典圣诞帽的软塌轮廓
 		const r = HAT_W * Math.pow(1 - v, 1.25) + 0.004
@@ -527,49 +530,46 @@ export function createHoloScene(options) {
 	}
 	const tip = axisAt(1)
 	let idx = 0
-	// 帽体表面：分层环，环上点数随半径变化，保证轮廓清晰不松散
-	const CONE_LAYERS = 34
-	for (let l = 0; l <= CONE_LAYERS && idx < HAT_POINTS; l++) {
-		const v = l / CONE_LAYERS
+	// 帽体：实心体积（约 7 成靠近表面、3 成内部填充），粒子随机分布，避免任何横向环带纹理
+	const coneEnd = Math.floor(HAT_POINTS * 0.80)
+	while (idx < coneEnd) {
+		const v = Math.pow(rnd(), 0.75)
 		const a = axisAt(v)
-		const ring = Math.max(10, Math.round(190 * (a.r / HAT_W) + 14))
-		for (let k = 0; k < ring && idx < HAT_POINTS; k++) {
-			const ang = (k / ring) * TAU + rnd() * 0.12
-			const rr = a.r * (1 + (rnd() - 0.5) * 0.05)
-			hatPos[idx * 3] = a.x + Math.cos(ang) * rr
-			hatPos[idx * 3 + 1] = HAT_CY + a.y + (rnd() - 0.5) * 0.006
-			hatPos[idx * 3 + 2] = Math.sin(ang) * rr * 0.55
-			hatSeed[idx] = rnd()
-			hatRed[idx] = 1
-			hatSize[idx] = 1.0 + rnd() * 0.9
-			idx++
-		}
-	}
-	// 帽檐：扁椭圆环带（白色绒边），只在外圈密集排布，边缘更清晰
-	while (idx < HAT_POINTS * 0.86) {
+		const shell = rnd() < 0.7
+		const rr = shell ? a.r * (0.90 + rnd() * 0.10) : a.r * Math.sqrt(rnd()) * 0.9
 		const ang = rnd() * TAU
-		const t = 0.80 + rnd() * 0.20
-		const x = Math.cos(ang) * BRIM_RX * t
-		const z = Math.sin(ang) * BRIM_RX * t * 0.40
-		hatPos[idx * 3] = x
-		hatPos[idx * 3 + 1] = HAT_CY - BRIM_RY * 0.2 + (rnd() - 0.5) * BRIM_RY * 0.8
-		hatPos[idx * 3 + 2] = z
+		hatPos[idx * 3] = a.x + Math.cos(ang) * rr
+		hatPos[idx * 3 + 1] = HAT_CY + a.y + (rnd() - 0.5) * 0.014
+		hatPos[idx * 3 + 2] = Math.sin(ang) * rr * 0.8
 		hatSeed[idx] = rnd()
-		hatRed[idx] = 0.5
-		hatSize[idx] = 1.1 + rnd() * 0.9
+		hatRed[idx] = shell ? 1 : 0.92
+		hatSize[idx] = (shell ? 1.15 : 1.0) + rnd() * 0.8
 		idx++
 	}
-	// 绒球：球面密排
+	// 帽檐：完整扁椭球（面积均匀铺满，不再是空心环），厚实绒边并微微上移与帽体咬合
+	const brimEnd = Math.floor(HAT_POINTS * 0.93)
+	while (idx < brimEnd) {
+		const ang = rnd() * TAU
+		const t = Math.sqrt(rnd())
+		hatPos[idx * 3] = Math.cos(ang) * BRIM_RX * t
+		hatPos[idx * 3 + 1] = HAT_CY + BRIM_RY * 0.25 - (rnd() - 0.5) * BRIM_RY * 1.6 * (1 - t * 0.3)
+		hatPos[idx * 3 + 2] = Math.sin(ang) * BRIM_RX * t * 0.46
+		hatSeed[idx] = rnd()
+		hatRed[idx] = 0.5
+		hatSize[idx] = 1.15 + rnd() * 0.85
+		idx++
+	}
+	// 绒球：球面密排 + 内部填充，半径加大并压向帽尖，避免与帽体脱开
 	while (idx < HAT_POINTS) {
 		const a1 = rnd() * TAU
 		const a2 = Math.acos(2 * rnd() - 1)
-		const rr = 0.052 * (0.92 + rnd() * 0.12)
-		hatPos[idx * 3] = tip.x + Math.sin(a2) * Math.cos(a1) * rr
-		hatPos[idx * 3 + 1] = HAT_CY + tip.y + Math.cos(a2) * rr
-		hatPos[idx * 3 + 2] = Math.sin(a2) * Math.sin(a1) * rr * 0.7
+		const rr = 0.072 * (rnd() < 0.3 ? Math.sqrt(rnd()) * 0.85 : 0.92 + rnd() * 0.14)
+		hatPos[idx * 3] = tip.x - 0.012 + Math.sin(a2) * Math.cos(a1) * rr
+		hatPos[idx * 3 + 1] = HAT_CY + tip.y - 0.01 + Math.cos(a2) * rr
+		hatPos[idx * 3 + 2] = Math.sin(a2) * Math.sin(a1) * rr * 0.85
 		hatSeed[idx] = rnd()
 		hatRed[idx] = 0
-		hatSize[idx] = 1.2 + rnd() * 0.9
+		hatSize[idx] = 1.25 + rnd() * 0.85
 		idx++
 	}
 	hatGeo.setAttribute('position', new THREE.BufferAttribute(hatPos, 3))
@@ -577,7 +577,7 @@ export function createHoloScene(options) {
 	hatGeo.setAttribute('aRed', new THREE.BufferAttribute(hatRed, 1))
 	hatGeo.setAttribute('aSize', new THREE.BufferAttribute(hatSize, 1))
 	track(hatGeo)
-	const hatUniforms = { uTime: { value: 0 }, uDisp: { value: 0 }, uAlpha: { value: 1 }, uSize: { value: 15.0 }, uPix: { value: 1 } }
+	const hatUniforms = { uTime: { value: 0 }, uDisp: { value: 0 }, uAlpha: { value: 1 }, uSize: { value: 18.0 }, uPix: { value: 1 } }
 	const hatMat = new THREE.ShaderMaterial({
 		uniforms: hatUniforms,
 		vertexShader: HAT_VERT,
