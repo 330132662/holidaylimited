@@ -2,6 +2,10 @@
 	<view class="stage">
 		<canvas type="2d" id="holo-canvas" class="holo-canvas" :style="canvasStyle"></canvas>
 	</view>
+	<view class="switch-entry" @tap="goList">
+		<text class="switch-icon">🎄</text>
+		<text class="switch-text">切换圣诞树</text>
+	</view>
 </template>
 
 <script setup lang="ts">
@@ -84,6 +88,10 @@
 		})
 	}
 
+	function goList(): void {
+		uni.navigateTo({ url: '/pages/list/index' })
+	}
+
 	applySize()
 
 	onReady((): void => {
@@ -123,5 +131,29 @@
 
 	.holo-canvas {
 		background-color: #000000;
+	}
+
+	.switch-entry {
+		position: fixed;
+		left: 50%;
+		bottom: 40rpx;
+		transform: translateX(-50%);
+		flex-direction: row;
+		align-items: center;
+		padding: 16rpx 36rpx;
+		border-radius: 60rpx;
+		background-color: rgba(20, 20, 20, 0.72);
+		border-width: 1rpx;
+		border-color: rgba(255, 231, 166, 0.35);
+	}
+
+	.switch-icon {
+		font-size: 32rpx;
+		margin-right: 12rpx;
+	}
+
+	.switch-text {
+		font-size: 26rpx;
+		color: #ffe7a6;
 	}
 </style>

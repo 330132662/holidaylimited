@@ -221,6 +221,11 @@ export function createHoloScene(options) {
 	camera.position.set(0, CAM_Y, 5)
 	camera.lookAt(0, CAM_Y, 0)
 
+	// 所有树体物件（粒子树 / 缎带 / 地面光环 / 星芒 / 文字 / 圣诞帽）归入同一 group，
+	// 拖拽时整体绕 Y 轴旋转，且不破坏主循环的无缝相位
+	const treeGroup = new THREE.Group()
+	scene.add(treeGroup)
+
 	const disposables = []
 	const track = (o) => { disposables.push(o); return o }
 	const rnd = seeded(20261223)
@@ -308,7 +313,7 @@ export function createHoloScene(options) {
 	track(treeMat)
 	const tree = new THREE.Points(treeGeo, treeMat)
 	tree.frustumCulled = false
-	scene.add(tree)
+	treeGroup.add(tree)
 
 	// ---------- 螺旋缎带 ----------
 	function makeRibbon(width, alphaK, color) {
@@ -383,7 +388,7 @@ export function createHoloScene(options) {
 		track(mat)
 		const mesh = new THREE.Mesh(geo, mat)
 		mesh.frustumCulled = false
-		scene.add(mesh)
+		treeGroup.add(mesh)
 		return { mesh, uniforms }
 	}
 	// 内层亮芯 + 外层柔光，模拟发光的银白缎带
@@ -446,7 +451,7 @@ export function createHoloScene(options) {
 	const star = new THREE.Sprite(starMat)
 	star.position.set(0, STAR_Y, 0.2)
 	star.scale.setScalar(0.66)
-	scene.add(star)
+	treeGroup.add(star)
 
 	// ---------- 地面光晕 ----------
 	function makeRing(inner, outer, seg) {
@@ -464,8 +469,10 @@ export function createHoloScene(options) {
 	}
 	const floorRing = makeRing(TREE_R * 0.50, TREE_R * 0.54, 128)
 	floorRing.mesh.position.y = TREE_BOTTOM - 0.004
+	treeGroup.add(floorRing.mesh)
 	const floorRing2 = makeRing(TREE_R * 0.46, TREE_R * 0.78, 128)
 	floorRing2.mesh.position.y = TREE_BOTTOM - 0.008
+	treeGroup.add(floorRing2.mesh)
 
 	// ---------- 背景星尘 ----------
 	const dustGeo = new THREE.BufferGeometry()
@@ -589,7 +596,7 @@ export function createHoloScene(options) {
 	track(hatMat)
 	const hat = new THREE.Points(hatGeo, hatMat)
 	hat.frustumCulled = false
-	scene.add(hat)
+	treeGroup.add(hat)
 
 	// ---------- 文字 ----------
 	const FONT_STACK = '"Brush Script MT","Segoe Script","Snell Roundhand","Lucida Handwriting","Times New Roman",cursive,serif'
@@ -663,7 +670,7 @@ export function createHoloScene(options) {
 				const sp = new THREE.Sprite(mat)
 				sp.position.set(x + it.adv / 2, y, 0.3)
 				sp.scale.set(capH * (it.gl.w / it.gl.h), capH, 1)
-				scene.add(sp)
+				treeGroup.add(sp)
 				items.push(sp)
 			}
 			x += it.adv
@@ -681,7 +688,234 @@ export function createHoloScene(options) {
 	const introCapH = 0.052
 	introSprite.position.set(0, HAT_CY - 0.115, 0.3)
 	introSprite.scale.set(introCapH * (introGlyph.w / introGlyph.h), introCapH, 1)
-	scene.add(introSprite)
+	treeGroup.add(introSprite)
+
+	// ============================================================
+	// P0 交互：拖拽旋转 + 星芒烟花 + 点按挂彩灯
+	// ============================================================
+	const MAX_BAUBLES = 10
+	const BAUBLE_COLORS = [0xffd9a0, 0xff6b6b, 0xffe066, 0xa0e8ff, 0xff9ff3]
+	const baubles = [] // { mesh, baseX, baseY, baseZ, phase }
+	const fireworks = [] // { geo, mat, points, vx, vy, vz, life, maxLife, size }
+
+	function makeBaubleTexture(colorHex) {
+		const S = 128
+		const c = document.createElement('canvas')
+		c.width = S
+		c.height = S
+		const g = c.getContext('2d')
+		const m = S / 2
+		const grad = g.createRadialGradient(m * 0.4, m * 0.35, 4, m, m, m * 0.5)
+		const col = new THREE.Color(colorHex)
+		grad.addColorStop(0, 'rgba(255,255,255,0.95)')
+		grad.addColorStop(0.25, 'rgba(' + Math.floor(col.r * 255) + ',' + Math.floor(col.g * 255) + ',' + Math.floor(col.b * 255) + ',0.9)')
+		grad.addColorStop(0.7, 'rgba(' + Math.floor(col.r * 200) + ',' + Math.floor(col.g * 200) + ',' + Math.floor(col.b * 200) + ',0.5)')
+		grad.addColorStop(1, 'rgba(' + Math.floor(col.r * 120) + ',' + Math.floor(col.g * 120) + ',' + Math.floor(col.b * 120) + ',0)')
+		g.fillStyle = grad
+		g.beginPath()
+		g.arc(m, m, m * 0.48, 0, TAU)
+		g.fill()
+		return c
+	}
+
+	function spawnBauble(x, y, z) {
+		if (baubles.length >= MAX_BAUBLES) {
+			const old = baubles.shift()
+			treeGroup.remove(old.mesh)
+			old.mesh.material.dispose()
+			old.mesh.material.map.dispose()
+		}
+		const colorHex = BAUBLE_COLORS[Math.floor(rnd() * BAUBLE_COLORS.length)]
+		const tex = new THREE.CanvasTexture(makeBaubleTexture(colorHex))
+		tex.colorSpace = THREE.SRGBColorSpace
+		const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
+		const sp = new THREE.Sprite(mat)
+		sp.position.set(x, y, z)
+		sp.scale.setScalar(0.055 + rnd() * 0.02)
+		treeGroup.add(sp)
+		baubles.push({ mesh: sp, baseX: x, baseY: y, baseZ: z, phase: rnd() * TAU })
+	}
+
+	function burstFireworks(worldPos) {
+		const count = 70
+		const positions = new Float32Array(count * 3)
+		const velocities = []
+		for (let i = 0; i < count; i++) {
+			positions[i * 3] = worldPos.x
+			positions[i * 3 + 1] = worldPos.y
+			positions[i * 3 + 2] = worldPos.z
+			const theta = rnd() * TAU
+			const phi = Math.acos(2 * rnd() - 1)
+			const speed = 0.002 + rnd() * 0.006
+			velocities.push(
+				Math.sin(phi) * Math.cos(theta) * speed,
+				Math.cos(phi) * speed,
+				Math.sin(phi) * Math.sin(theta) * speed
+			)
+		}
+		const geo = new THREE.BufferGeometry()
+		geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+		const mat = new THREE.PointsMaterial({
+			color: 0xffd773,
+			size: 0.025,
+			transparent: true,
+			opacity: 1,
+			blending: THREE.AdditiveBlending,
+			depthWrite: false
+		})
+		const points = new THREE.Points(geo, mat)
+		points.frustumCulled = false
+		scene.add(points)
+		fireworks.push({ geo, mat, points, velocities, life: 0, maxLife: 900 })
+		// 震动反馈（H5 用 Vibration API，小程序由 uni 处理）
+		if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(30)
+	}
+
+	function updateFireworks(dt) {
+		for (let i = fireworks.length - 1; i >= 0; i--) {
+			const fw = fireworks[i]
+			fw.life += dt
+			const arr = fw.geo.attributes.position.array
+			for (let j = 0; j < arr.length / 3; j++) {
+				arr[j * 3] += fw.velocities[j * 3] * dt
+				arr[j * 3 + 1] += fw.velocities[j * 3 + 1] * dt
+				arr[j * 3 + 2] += fw.velocities[j * 3 + 2] * dt
+				// 重力下坠
+				fw.velocities[j * 3 + 1] -= 0.000004 * dt
+			}
+			fw.geo.attributes.position.needsUpdate = true
+			const p = 1 - fw.life / fw.maxLife
+			fw.mat.opacity = Math.max(0, p)
+			if (fw.life >= fw.maxLife) {
+				scene.remove(fw.points)
+				fw.geo.dispose()
+				fw.mat.dispose()
+				fireworks.splice(i, 1)
+			}
+		}
+	}
+
+	function updateBaubles(sec) {
+		for (let i = 0; i < baubles.length; i++) {
+			const b = baubles[i]
+			b.mesh.position.x = b.baseX + Math.sin(sec * 1.6 + b.phase) * 0.012
+			b.mesh.position.y = b.baseY + Math.cos(sec * 1.3 + b.phase) * 0.008
+			b.mesh.material.opacity = 0.85 + 0.15 * Math.sin(sec * 2.2 + b.phase)
+		}
+	}
+
+	// ---------------- 手势：拖拽旋转 / 点按 ----------------
+	// 统一绑在 canvas 上，避免被外层 view / document 拦截
+	let yaw = 0
+	let yawVel = 0
+	let dragging = false
+	let lastX = 0
+	let startX = 0
+	let startY = 0
+	let downTime = 0
+	let moved = false
+	let lastMoveTime = 0
+
+	canvas.style.touchAction = 'none'
+	canvas.style.userSelect = 'none'
+	canvas.style.webkitUserSelect = 'none'
+
+	function onPointerDown(e) {
+		e.preventDefault()
+		e.stopPropagation()
+		dragging = true
+		moved = false
+		lastX = e.clientX
+		startX = e.clientX
+		startY = e.clientY
+		downTime = performance.now()
+		lastMoveTime = downTime
+		yawVel = 0
+	}
+
+	function onPointerMove(e) {
+		if (!dragging) return
+		e.preventDefault()
+		const now = performance.now()
+		const x = e.clientX
+		const dx = x - lastX
+		const dt = Math.max(8, now - lastMoveTime)
+		if (Math.abs(x - startX) > 6 || Math.abs(e.clientY - startY) > 6) moved = true
+		yaw += dx * 0.008
+		// 用真实 dt 换算角速度（rad/ms）
+		yawVel = (dx * 0.008) / dt
+		lastX = x
+		lastMoveTime = now
+	}
+
+	function onPointerUp(e) {
+		if (!dragging) return
+		e.preventDefault()
+		dragging = false
+		const dt = performance.now() - downTime
+		if (!moved && dt < 400) {
+			handleTap(e.clientX, e.clientY)
+		}
+	}
+
+	function handleTap(clientX, clientY) {
+		const rect = canvas.getBoundingClientRect()
+		const nx = ((clientX - rect.left) / rect.width) * 2 - 1
+		const ny = -((clientY - rect.top) / rect.height) * 2 + 1
+		// 星芒命中判定：星在世界坐标 (0, STAR_Y, 0.2)
+		const starScreen = worldToScreen(0, STAR_Y, 0.2)
+		if (starScreen != null) {
+			const dx = nx - starScreen.x
+			const dy = ny - starScreen.y
+			// 扩大判定半径，星芒屏幕尺寸约 0.2~0.3
+			if (dx * dx + dy * dy < 0.09) {
+				burstFireworks(new THREE.Vector3(0, STAR_Y, 0.2))
+				return
+			}
+		}
+		// 树身命中判定：把屏幕坐标反解回世界，若落在圆锥半径内则挂彩灯
+		const hit = screenToTreeWorld(nx, ny)
+		if (hit != null) {
+			spawnBauble(hit.x, hit.y, hit.z)
+		}
+	}
+
+	function worldToScreen(x, y, z) {
+		const v = new THREE.Vector3(x, y, z).project(camera)
+		// v.x / v.y 已经是 NDC 范围 [-1, 1]
+		return { x: v.x, y: v.y }
+	}
+
+	function screenToTreeWorld(nx, ny) {
+		// 简单近似：沿 y 方向找树身 y，再按圆锥半径反解 x/z
+		// 树底 TREE_BOTTOM, 树高 TREE_H，半径 TREE_R*(1-h)
+		const camZ = camera.position.z
+		const aspect = camera.aspect
+		const vFov = CAM_FOV * Math.PI / 180
+		const tanHalf = Math.tan(vFov / 2)
+		const worldY = CAM_Y + ny * tanHalf * camZ
+		// y 在树范围内才认为命中
+		if (worldY < TREE_BOTTOM || worldY > TREE_TOP) return null
+		const h = (worldY - TREE_BOTTOM) / TREE_H // 0~1
+		const maxR = TREE_R * (1 - h)
+		// 屏幕 x 映射到世界 x（近似）
+		const worldX = nx * tanHalf * aspect * camZ
+		if (Math.abs(worldX) > maxR) return null
+		// 取表面 z：把 x 放到圆锥表面
+		const z = Math.sqrt(Math.max(0.001, maxR * maxR - worldX * worldX))
+		// 加上树当前 yaw 旋转后，彩灯位置要落在表面
+		const cos = Math.cos(yaw)
+		const sin = Math.sin(yaw)
+		const rotX = worldX * cos - z * sin
+		const rotZ = worldX * sin + z * cos
+		return { x: rotX, y: worldY, z: rotZ }
+	}
+
+	// 统一用 Pointer Events：鼠标 + 触摸 + 触控笔都走同一套逻辑
+	canvas.addEventListener('pointerdown', onPointerDown)
+	canvas.addEventListener('pointermove', onPointerMove)
+	canvas.addEventListener('pointerup', onPointerUp)
+	canvas.addEventListener('pointercancel', onPointerUp)
 
 	// ---------------- 状态与渲染 ----------------
 	let startTime = 0
@@ -781,9 +1015,25 @@ export function createHoloScene(options) {
 		let t = (now - startTime) % DURATION
 		if (t < 0) t += DURATION
 		applyTime(t)
+
+		// 拖拽惯性衰减：松手后缓慢滑回静止
+		const dt = now - (frame.lastNow || now - 16)
+		frame.lastNow = now
+		if (!dragging) {
+			yaw += yawVel * dt
+			yawVel *= Math.pow(0.94, dt / 16)
+			if (Math.abs(yawVel) < 0.00005) yawVel = 0
+		}
+		treeGroup.rotation.y = yaw
+
+		// 烟花与彩灯动画
+		updateFireworks(dt)
+		updateBaubles(t / 1000)
+
 		renderer.render(scene, camera)
 		rafId = requestAnimationFrame(frame)
 	}
+	frame.lastNow = 0
 
 	return {
 		start() {
@@ -810,6 +1060,26 @@ export function createHoloScene(options) {
 			running = false
 			if (rafId) cancelAnimationFrame(rafId)
 			rafId = 0
+			if (canvas != null) {
+				canvas.removeEventListener('pointerdown', onPointerDown)
+				canvas.removeEventListener('pointermove', onPointerMove)
+				canvas.removeEventListener('pointerup', onPointerUp)
+				canvas.removeEventListener('pointercancel', onPointerUp)
+			}
+			// 清理彩灯
+			for (const b of baubles) {
+				treeGroup.remove(b.mesh)
+				b.mesh.material.dispose()
+				if (b.mesh.material.map) b.mesh.material.map.dispose()
+			}
+			baubles.length = 0
+			// 清理烟花
+			for (const fw of fireworks) {
+				scene.remove(fw.points)
+				fw.geo.dispose()
+				fw.mat.dispose()
+			}
+			fireworks.length = 0
 			for (const d of disposables) { if (d && d.dispose) d.dispose() }
 			disposables.length = 0
 			renderer.dispose()

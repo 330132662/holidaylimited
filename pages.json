@@ -18,6 +18,15 @@
 				"backgroundColor": "#000000",
 				"disableScroll": true
 			}
+		},
+		{
+			"path": "pages/list/index",
+			"style": {
+				"navigationBarTitleText": "圣诞树列表",
+				"navigationStyle": "custom",
+				"backgroundColor": "#0a0a0a",
+				"disableScroll": false
+			}
 		}
 	],
 	"globalStyle": {

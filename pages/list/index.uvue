@@ -1,0 +1,172 @@
+<template>
+	<view class="list-page">
+		<view class="header">
+			<text class="title">选择你的圣诞树</text>
+			<text class="subtitle">Pick a Christmas tree</text>
+		</view>
+
+		<view class="tree-list">
+			<view
+				v-for="(item, idx) in trees"
+				:key="idx"
+				class="tree-card"
+				:style="{ background: item.gradient }"
+				@tap="openTree(item)"
+			>
+				<view class="thumb">
+					<text class="thumb-emoji">{{ item.emoji }}</text>
+				</view>
+				<view class="info">
+					<text class="tree-name">{{ item.name }}</text>
+					<text class="tree-desc">{{ item.desc }}</text>
+					<view class="tag-row">
+						<text v-for="(tag, ti) in item.tags" :key="ti" class="tag">{{ tag }}</text>
+					</view>
+				</view>
+				<text class="arrow">›</text>
+			</view>
+		</view>
+
+		<view class="footer">
+			<text class="footer-text">Merry Christmas</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	type TreeItem = {
+		name: string
+		desc: string
+		emoji: string
+		gradient: string
+		tags: string[]
+		path: string
+	}
+
+	const trees: TreeItem[] = [
+		{
+			name: '全息 3D 树',
+			desc: 'Three.js 9.5 万 GPU 粒子，可拖拽旋转',
+			emoji: '🎄',
+			gradient: 'linear-gradient(135deg, rgba(20,60,50,0.92), rgba(10,30,40,0.92))',
+			tags: ['H5', 'GPU 粒子', '可交互'],
+			path: '/pages/three/index'
+		},
+		{
+			name: 'Canvas 2D 树',
+			desc: '纯 canvas 2D 光绘，跨端兼容',
+			emoji: '✨',
+			gradient: 'linear-gradient(135deg, rgba(60,30,80,0.92), rgba(30,15,60,0.92))',
+			tags: ['跨端', '2D 光绘', '流畅'],
+			path: '/pages/index/index'
+		}
+	]
+
+	function openTree(item: TreeItem): void {
+		uni.navigateTo({ url: item.path })
+	}
+</script>
+
+<style>
+	.list-page {
+		flex: 1;
+		background-color: #0a0a0a;
+		padding: 60rpx 40rpx 40rpx 40rpx;
+	}
+
+	.header {
+		margin-bottom: 50rpx;
+	}
+
+	.title {
+		display: block;
+		font-size: 48rpx;
+		font-weight: bold;
+		color: #ffe7a6;
+		margin-bottom: 12rpx;
+	}
+
+	.subtitle {
+		display: block;
+		font-size: 26rpx;
+		color: rgba(255, 231, 166, 0.55);
+	}
+
+	.tree-list {
+		flex: 1;
+	}
+
+	.tree-card {
+		flex-direction: row;
+		align-items: center;
+		padding: 36rpx 32rpx;
+		border-radius: 24rpx;
+		margin-bottom: 28rpx;
+		border-width: 1rpx;
+		border-color: rgba(255, 231, 166, 0.15);
+	}
+
+	.thumb {
+		width: 110rpx;
+		height: 110rpx;
+		border-radius: 20rpx;
+		background-color: rgba(255, 255, 255, 0.08);
+		align-items: center;
+		justify-content: center;
+		margin-right: 28rpx;
+	}
+
+	.thumb-emoji {
+		font-size: 56rpx;
+	}
+
+	.info {
+		flex: 1;
+	}
+
+	.tree-name {
+		display: block;
+		font-size: 34rpx;
+		font-weight: bold;
+		color: #ffffff;
+		margin-bottom: 10rpx;
+	}
+
+	.tree-desc {
+		display: block;
+		font-size: 24rpx;
+		color: rgba(255, 255, 255, 0.6);
+		margin-bottom: 14rpx;
+	}
+
+	.tag-row {
+		flex-direction: row;
+		flex-wrap: wrap;
+	}
+
+	.tag {
+		font-size: 20rpx;
+		color: rgba(255, 231, 166, 0.75);
+		background-color: rgba(255, 231, 166, 0.1);
+		padding: 4rpx 16rpx;
+		border-radius: 20rpx;
+		margin-right: 12rpx;
+		margin-top: 6rpx;
+	}
+
+	.arrow {
+		font-size: 56rpx;
+		color: rgba(255, 231, 166, 0.5);
+		margin-left: 12rpx;
+	}
+
+	.footer {
+		padding-top: 40rpx;
+		align-items: center;
+	}
+
+	.footer-text {
+		font-size: 24rpx;
+		color: rgba(255, 255, 255, 0.3);
+	}
+</style>
